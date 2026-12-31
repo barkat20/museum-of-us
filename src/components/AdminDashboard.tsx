@@ -20,6 +20,11 @@ import {
   signOutUser,
 } from '../firebase';
 import { ExhibitItem, ROOMS, RoomId } from '../data/museumContent';
+import {
+  clearAccessToken,
+  openGoogleDriveImagePicker,
+  resolveGoogleClientId,
+} from '../services/googleAuth';
 
 interface AdminCapsule {
   id: string;
@@ -35,45 +40,50 @@ interface AdminDashboardProps {
   onDataUpdated: () => void;
 }
 
-async function compressImageFile(file: File): Promise<string> {
+async function compressDataUrl(src: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 1280;
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          if (width > height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
-          }
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1280;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width > height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas unsupported'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        const webp = canvas.toDataURL('image/webp', 0.82);
-        if (webp.length < 680000) {
-          resolve(webp);
-          return;
-        }
-        resolve(canvas.toDataURL('image/jpeg', 0.72));
-      };
-      img.onerror = () => reject(new Error('Invalid image file'));
-      img.src = String(reader.result);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Canvas unsupported'));
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      const webp = canvas.toDataURL('image/webp', 0.82);
+      if (webp.length < 680000) {
+        resolve(webp);
+        return;
+      }
+      resolve(canvas.toDataURL('image/jpeg', 0.72));
     };
+    img.onerror = () => reject(new Error('Invalid image file'));
+    img.src = src;
+  });
+}
+
+async function compressImageFile(file: File): Promise<string> {
+  const raw = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(new Error('Unable to read file'));
     reader.readAsDataURL(file);
   });
+  return compressDataUrl(raw);
 }
 
 export function AdminDashboard({
@@ -90,6 +100,8 @@ export function AdminDashboard({
   const [exhibits, setExhibits] = useState<ExhibitItem[]>([]);
   const [capsules, setCapsules] = useState<AdminCapsule[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [pickerErr, setPickerErr] = useState<string | null>(null);
+  const [importingBatch, setImportingBatch] = useState(false);
 
   // New / Edit Exhibit Form
   const [exRoomId, setExRoomId] = useState<RoomId | 'secret'>('room-02');
@@ -115,6 +127,8 @@ export function AdminDashboard({
   const [secSurpriseTitle, setSecSurpriseTitle] = useState('');
   const [secSurpriseBody, setSecSurpriseBody] = useState('');
   const [secNewPasscode, setSecNewPasscode] = useState('');
+
+  const hasGoogleClientId = Boolean(resolveGoogleClientId());
 
   const getAuthHeaders = async () => {
     const token = await auth.currentUser?.getIdToken();
@@ -146,6 +160,7 @@ export function AdminDashboard({
       setUser(u);
       setCheckingAuth(true);
       if (!u) {
+        clearAccessToken();
         setIsCurator(false);
         setCheckingAuth(false);
         return;
@@ -211,12 +226,106 @@ export function AdminDashboard({
 
   const handlePhotoUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
+    setPickerErr(null);
+
+    if (files.length === 1) {
+      try {
+        const compressed = await compressImageFile(files[0]);
+        setExImageData(compressed);
+        if (!exTitle.trim()) {
+          setExTitle(files[0].name.replace(/\.[^.]+$/, ''));
+        }
+        setStatusMsg('Photograph optimized & ready to publish.');
+      } catch {
+        setPickerErr('Could not read that image. Try JPEG, PNG, or WebP.');
+      }
+      return;
+    }
+
+    // Batch multi-photo upload directly into selected room
+    setImportingBatch(true);
+    setStatusMsg(null);
     try {
-      const compressed = await compressImageFile(files[0]);
-      setExImageData(compressed);
-      setStatusMsg('Photograph optimized & ready to save to the exhibition.');
+      const headers = await getAuthHeaders();
+      let imported = 0;
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const compressed = await compressImageFile(file);
+        const cleanTitle = file.name.replace(/\.[^.]+$/, '') || `Memory ${i + 1}`;
+        const res = await fetch('/api/admin/exhibits', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            roomId: exRoomId,
+            title: cleanTitle.slice(0, 160),
+            subtitle: 'Curated Photograph · Click Edit to Add Date',
+            story:
+              exStory.trim() ||
+              'A treasured photograph added to our museum. Open Curator Studio to write the full memory behind this day.',
+            imageData: compressed,
+            displayOrder: exOrder + i,
+            isPlaceholder: false,
+          }),
+        });
+        if (res.ok) imported++;
+      }
+      setStatusMsg(`Imported ${imported} photographs directly into ${exRoomId}.`);
+      await loadDashboard();
+      onDataUpdated();
     } catch {
-      setStatusMsg('Could not read that image. Try JPEG, PNG, or WebP.');
+      setPickerErr('Batch upload encountered an error.');
+    } finally {
+      setImportingBatch(false);
+    }
+  };
+
+  const handleGooglePickerImport = async () => {
+    setPickerErr(null);
+    setStatusMsg(null);
+    setImportingBatch(true);
+    try {
+      const picked = await openGoogleDriveImagePicker();
+      if (picked.length === 0) {
+        setImportingBatch(false);
+        return;
+      }
+      if (picked.length === 1 && !exImageData) {
+        const compressed = await compressDataUrl(picked[0].dataUrl);
+        setExImageData(compressed);
+        if (!exTitle.trim()) {
+          setExTitle(picked[0].name.replace(/\.[^.]+$/, ''));
+        }
+        setStatusMsg(`Selected "${picked[0].name}" from Google Drive. Add your story and publish.`);
+      } else {
+        const headers = await getAuthHeaders();
+        let imported = 0;
+        for (let i = 0; i < picked.length; i++) {
+          const compressed = await compressDataUrl(picked[i].dataUrl);
+          const cleanTitle = picked[i].name.replace(/\.[^.]+$/, '') || `Google Photo ${i + 1}`;
+          const res = await fetch('/api/admin/exhibits', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              roomId: exRoomId,
+              title: cleanTitle.slice(0, 160),
+              subtitle: 'Imported from Google Drive',
+              story:
+                'A favorite moment chosen from Google. Open Curator Studio to add the story of this day.',
+              imageData: compressed,
+              displayOrder: exOrder + i,
+              isPlaceholder: false,
+            }),
+          });
+          if (res.ok) imported++;
+        }
+        setStatusMsg(`Imported ${imported} photos from Google Drive into ${exRoomId}.`);
+        await loadDashboard();
+        onDataUpdated();
+      }
+    } catch (err) {
+      setPickerErr(err instanceof Error ? err.message : 'Unable to open Google Picker.');
+    } finally {
+      setImportingBatch(false);
     }
   };
 
@@ -360,7 +469,10 @@ export function AdminDashboard({
 
           {user && (
             <button
-              onClick={() => signOutUser()}
+              onClick={() => {
+                clearAccessToken();
+                signOutUser();
+              }}
               className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-xs text-[#A69B8D] hover:text-[#F7F1E5]"
             >
               <LogOut className="h-3.5 w-3.5" />
@@ -380,9 +492,9 @@ export function AdminDashboard({
               Curator Sign-In
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-[#A69B8D]">
-              Sign in with Google to upload photographs from your device or Google Photos
-              library, curate stories for each room, seal 2027 time capsules, and attach
-              your Secret Exhibition video message.
+              Sign in with Google to upload multiple photos from your phone&apos;s Google
+              Photos gallery or Google Drive, write stories for each room, seal 2027 time
+              capsules, and attach your Secret Exhibition video message.
             </p>
             <button
               onClick={handleGoogleSignIn}
@@ -434,7 +546,6 @@ export function AdminDashboard({
           </div>
         ) : (
           <div className="space-y-8">
-            {/* Tabs */}
             <div className="flex flex-wrap gap-2">
               {[
                 { id: 'exhibits', label: 'Exhibits & Photos' },
@@ -462,6 +573,15 @@ export function AdminDashboard({
               </div>
             )}
 
+            {pickerErr && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[#C96A6B]/40 bg-[#C96A6B]/10 px-4 py-3 text-sm text-[#F7F1E5]"
+              >
+                {pickerErr}
+              </div>
+            )}
+
             {/* TAB 1: EXHIBITS & PHOTOGRAPHS */}
             {tab === 'exhibits' && (
               <div className="grid gap-8 lg:grid-cols-5">
@@ -471,7 +591,7 @@ export function AdminDashboard({
                 >
                   <h2 className="font-serif-museum flex items-center gap-2 text-2xl text-[#F7F1E5]">
                     <ImagePlus className="h-5 w-5 text-[#E8C589]" />
-                    Add New Exhibit
+                    Add Photos & Memories
                   </h2>
 
                   <div>
@@ -490,6 +610,74 @@ export function AdminDashboard({
                       ))}
                       <option value="secret">Secret Exhibition — Private Gallery</option>
                     </select>
+                  </div>
+
+                  {/* Photo Import Options */}
+                  <div className="space-y-3 rounded-xl border border-dashed border-[#E8C589]/35 bg-[#09080A]/65 p-4">
+                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#E8C589]/35 bg-[#E8C589]/10 py-2.5 text-xs tracking-[0.14em] text-[#E8C589] uppercase hover:bg-[#E8C589]/20">
+                      <Upload className="h-4 w-4" />
+                      {importingBatch
+                        ? 'Importing...'
+                        : 'Select 1 or Multiple Photos (Phone / Google Photos)'}
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/*"
+                        onChange={(e) => handlePhotoUpload(e.target.files)}
+                        className="hidden"
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={importingBatch || !hasGoogleClientId}
+                      onClick={handleGooglePickerImport}
+                      className="gsi-material-button inline-flex w-full items-center justify-center gap-2.5 rounded-lg border border-neutral-600 bg-neutral-900 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 disabled:opacity-45"
+                    >
+                      <svg
+                        version="1.1"
+                        xmlns="http://www.w3.org/2000/svg"
+                        viewBox="0 0 48 48"
+                        className="h-4 w-4 shrink-0"
+                        aria-hidden="true"
+                      >
+                        <path
+                          fill="#EA4335"
+                          d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                        />
+                        <path
+                          fill="#4285F4"
+                          d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                        />
+                      </svg>
+                      <span>
+                        {hasGoogleClientId
+                          ? 'Pick from Google Drive / Images'
+                          : 'Google Drive Picker (Needs Client ID)'}
+                      </span>
+                    </button>
+
+                    <input
+                      value={exImageData.startsWith('data:') ? '' : exImageData}
+                      onChange={(e) => setExImageData(e.target.value)}
+                      placeholder="Or paste direct photo URL (https://...)"
+                      className="w-full rounded-lg border border-white/10 bg-[#121015] px-3 py-1.5 text-xs text-[#F7F1E5]"
+                    />
+                    {exImageData && (
+                      <img
+                        src={exImageData}
+                        alt="Preview"
+                        className="mt-2 h-32 w-full rounded-lg object-cover"
+                      />
+                    )}
                   </div>
 
                   <input
@@ -516,35 +704,6 @@ export function AdminDashboard({
                     className="w-full rounded-xl border border-[#E8C589]/25 bg-[#09080A] px-3.5 py-2.5 text-sm text-[#F7F1E5]"
                   />
 
-                  <div className="space-y-2 rounded-xl border border-dashed border-[#E8C589]/30 bg-[#09080A]/60 p-4">
-                    <label className="flex cursor-pointer items-center justify-center gap-2 text-xs tracking-[0.16em] text-[#E8C589] uppercase">
-                      <Upload className="h-4 w-4" />
-                      Upload Photo (Phone / Google Photos / Disk)
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => handlePhotoUpload(e.target.files)}
-                        className="hidden"
-                      />
-                    </label>
-                    <p className="text-center text-[11px] text-[#A69B8D]">
-                      Or paste an image URL below:
-                    </p>
-                    <input
-                      value={exImageData.startsWith('data:') ? '' : exImageData}
-                      onChange={(e) => setExImageData(e.target.value)}
-                      placeholder="https://..."
-                      className="w-full rounded-lg border border-white/10 bg-[#121015] px-3 py-1.5 text-xs text-[#F7F1E5]"
-                    />
-                    {exImageData && (
-                      <img
-                        src={exImageData}
-                        alt="Preview"
-                        className="mt-2 h-32 w-full rounded-lg object-cover"
-                      />
-                    )}
-                  </div>
-
                   <div className="flex items-center justify-between">
                     <label className="text-xs text-[#A69B8D]">Order</label>
                     <input
@@ -561,7 +720,7 @@ export function AdminDashboard({
                     className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#E8C589] py-3 text-xs font-semibold tracking-[0.2em] text-[#09080A] uppercase hover:bg-[#f2d6a3]"
                   >
                     <Plus className="h-4 w-4" />
-                    {saving ? 'Saving...' : 'Publish to Museum'}
+                    {saving ? 'Saving...' : 'Publish Single Exhibit'}
                   </button>
                 </form>
 

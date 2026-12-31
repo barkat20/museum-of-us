@@ -235,8 +235,9 @@ export function App() {
               </div>
 
               {/* Interactive 3D Hall */}
-              <div className="h-[46vh] min-h-[340px] w-full sm:h-[54vh]">
+              <div className="h-[66vh] min-h-[460px] w-full sm:h-[74vh]">
                 <CentralHall3D
+                  exhibits={exhibits}
                   onSelectRoom={(roomId) => setView({ kind: 'room', roomId })}
                   onOpenSecret={() => setView({ kind: 'secret' })}
                 />
