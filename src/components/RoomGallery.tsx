@@ -4,11 +4,14 @@ import {
   ArrowLeft,
   Calendar,
   Camera,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Compass,
   Feather,
   Heart,
   Lock,
+  Play,
   Plus,
   Sparkles,
   Unlock,
@@ -61,10 +64,13 @@ interface RoomGalleryProps {
   onOpenCurator: () => void;
 }
 
-function daysUntil(dateStr: string): number {
+function getCountdownParts(dateStr: string) {
   const target = new Date(`${dateStr}T00:00:00Z`).getTime();
-  const now = Date.now();
-  return Math.max(0, Math.ceil((target - now) / (1000 * 60 * 60 * 24)));
+  const diff = Math.max(0, target - Date.now());
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);
+  const mins = Math.floor((diff / (1000 * 60)) % 60);
+  return { days, hours, mins };
 }
 
 export function RoomGallery({
@@ -83,6 +89,18 @@ export function RoomGallery({
   const roomExhibits = exhibits.filter((e) => e.roomId === roomId);
   const [selectedFrame, setSelectedFrame] = useState<ExhibitItem | null>(null);
   const [openCapsule, setOpenCapsule] = useState<TimeCapsule | null>(null);
+
+  // Room 02 Cinema Slideshow
+  const photoExhibits = roomExhibits.filter((e) => Boolean(e.imageData));
+  const [cinemaIndex, setCinemaIndex] = useState<number | null>(null);
+
+  // Live countdown tick for Room 06 Time Capsules
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (roomId !== 'room-06') return;
+    const id = window.setInterval(() => setTick((t) => t + 1), 60_000);
+    return () => window.clearInterval(id);
+  }, [roomId]);
 
   // Room 07 Keepsake Notes (Firestore Web SDK with auth gate)
   const [user, setUser] = useState<User | null>(null);
@@ -174,9 +192,11 @@ export function RoomGallery({
     }
   };
 
+  const isBeginning = roomId === 'room-01';
+  const isPhotographs = roomId === 'room-02';
+  const isLittleThings = roomId === 'room-03';
   const isKintsugi = roomId === 'room-04';
   const isFuture = roomId === 'room-05';
-  const isLittleThings = roomId === 'room-03';
   const isCapsules = roomId === 'room-06';
   const isUnfinished = roomId === 'room-07';
 
@@ -194,7 +214,6 @@ export function RoomGallery({
         isKintsugi ? 'kintsugi-bg' : 'museum-spotlight'
       }`}
     >
-      {/* Subtle 3D floating golden dust & atmospheric rings behind every exhibition room */}
       <div className="pointer-events-none fixed inset-0 opacity-45">
         <EntranceCanvas />
       </div>
@@ -211,6 +230,15 @@ export function RoomGallery({
           </button>
 
           <div className="flex items-center gap-3">
+            {isPhotographs && photoExhibits.length > 0 && (
+              <button
+                onClick={() => setCinemaIndex(0)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#E8C589]/40 bg-[#E8C589]/10 px-4 py-1.5 text-xs tracking-[0.15em] text-[#E8C589] uppercase transition hover:bg-[#E8C589]/20"
+              >
+                <Play className="h-3 w-3" />
+                Cinema Projection
+              </button>
+            )}
             {prevRoom && (
               <button
                 onClick={() => onNavigateRoom(prevRoom.id)}
@@ -252,6 +280,55 @@ export function RoomGallery({
             {room.description}
           </p>
         </header>
+
+        {/* ROOM 01 — THE BEGINNING (Archival Timeline Gallery) */}
+        {isBeginning && roomExhibits.length > 0 && (
+          <section className="relative mx-auto max-w-4xl pl-6 sm:pl-10">
+            <div className="absolute top-0 bottom-0 left-2 w-px bg-gradient-to-b from-[#E8C589]/70 via-[#E8C589]/25 to-transparent sm:left-4" />
+            <div className="space-y-8">
+              {roomExhibits.map((item, idx) => (
+                <motion.article
+                  key={item.id}
+                  initial={{ opacity: 0, x: -14 }}
+                  whileInView={{ opacity: 1, x: 0 }}
+                  viewport={{ once: true, amount: 0.2 }}
+                  transition={{ delay: idx * 0.06, duration: 0.5 }}
+                  onClick={() => setSelectedFrame(item)}
+                  className="museum-frame group relative cursor-pointer overflow-hidden rounded-2xl bg-[#121015]/85 backdrop-blur-xl transition duration-300 hover:border-[#E8C589]/65"
+                >
+                  <span className="absolute top-8 -left-[22px] h-3 w-3 rounded-full border-2 border-[#09080A] bg-[#E8C589] shadow-[0_0_12px_rgba(232,197,137,0.75)] sm:-left-[30px]" />
+                  <div className="grid sm:grid-cols-5">
+                    {item.imageData && (
+                      <div className="sm:col-span-2">
+                        <img
+                          src={item.imageData}
+                          alt={item.title}
+                          className="h-full min-h-[200px] w-full object-cover transition duration-700 group-hover:scale-105"
+                        />
+                      </div>
+                    )}
+                    <div className={`p-6 sm:p-8 ${item.imageData ? 'sm:col-span-3' : 'sm:col-span-5'}`}>
+                      {item.subtitle && (
+                        <p className="mb-1.5 text-[11px] tracking-[0.22em] text-[#E8C589] uppercase">
+                          {item.subtitle}
+                        </p>
+                      )}
+                      <h3 className="font-serif-museum text-2xl text-[#F7F1E5] sm:text-3xl">
+                        {item.title}
+                      </h3>
+                      <p className="mt-3 text-sm leading-relaxed text-[#A69B8D]">
+                        {item.story}
+                      </p>
+                      <span className="mt-4 inline-block text-xs tracking-[0.16em] text-[#E8C589] uppercase opacity-80 group-hover:opacity-100">
+                        Inspect Plaque →
+                      </span>
+                    </div>
+                  </div>
+                </motion.article>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* ROOM 03 — THE LITTLE THINGS (Arabic Declarations + Climax) */}
         {isLittleThings && (
@@ -296,7 +373,6 @@ export function RoomGallery({
               ))}
             </div>
 
-            {/* Emotional Climax: #10 */}
             {ROOM_THREE_DECLARATIONS.filter((d) => d.isClimax).map((climax) => (
               <motion.div
                 key={climax.number}
@@ -342,7 +418,7 @@ export function RoomGallery({
           <section className="space-y-8">
             <div className="grid gap-6 md:grid-cols-2">
               {capsules.map((cap) => {
-                const remaining = daysUntil(cap.unlockDate);
+                const { days, hours, mins } = getCountdownParts(cap.unlockDate);
                 return (
                   <motion.div
                     key={cap.id}
@@ -367,7 +443,7 @@ export function RoomGallery({
                       ) : (
                         <span className="inline-flex items-center gap-1.5 text-xs text-[#C96A6B]">
                           <Lock className="h-3.5 w-3.5" />
-                          Sealed · {remaining}d left
+                          {days}d {hours}h {mins}m
                         </span>
                       )}
                     </div>
@@ -408,8 +484,8 @@ export function RoomGallery({
           </section>
         )}
 
-        {/* GALLERY EXHIBITS */}
-        {!isCapsules && (
+        {/* GALLERY EXHIBITS (Rooms 02, 04, 05, plus curated items in 03/07) */}
+        {!isCapsules && !isBeginning && (
           <section className={isLittleThings ? 'mt-16' : ''}>
             {roomExhibits.length > 0 && (
               <div
@@ -686,6 +762,71 @@ export function RoomGallery({
                 {selectedFrame.story}
               </p>
             </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Cinema Projection Lightbox (Room 02) */}
+      <AnimatePresence>
+        {cinemaIndex !== null && photoExhibits[cinemaIndex] && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#050407]/95 p-6 backdrop-blur-xl"
+          >
+            <button
+              onClick={() => setCinemaIndex(null)}
+              className="absolute top-6 right-6 rounded-full border border-white/15 p-2.5 text-[#A69B8D] hover:text-[#F7F1E5]"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <motion.div
+              key={photoExhibits[cinemaIndex].id}
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.6 }}
+              className="max-w-4xl text-center"
+            >
+              <img
+                src={photoExhibits[cinemaIndex].imageData}
+                alt={photoExhibits[cinemaIndex].title}
+                className="mx-auto max-h-[62vh] rounded-2xl border border-[#E8C589]/30 object-contain shadow-2xl"
+              />
+              <p className="mt-5 text-xs tracking-[0.25em] text-[#E8C589] uppercase">
+                {photoExhibits[cinemaIndex].subtitle ||
+                  `Frame ${cinemaIndex + 1} of ${photoExhibits.length}`}
+              </p>
+              <h3 className="font-serif-museum mt-1 text-3xl text-[#F7F1E5]">
+                {photoExhibits[cinemaIndex].title}
+              </h3>
+              <p className="mx-auto mt-2 max-w-xl text-sm text-[#A69B8D]">
+                {photoExhibits[cinemaIndex].story}
+              </p>
+            </motion.div>
+
+            <div className="mt-8 flex items-center gap-4">
+              <button
+                onClick={() =>
+                  setCinemaIndex(
+                    (cinemaIndex - 1 + photoExhibits.length) % photoExhibits.length
+                  )
+                }
+                className="rounded-full border border-[#E8C589]/30 p-3 text-[#E8C589] hover:bg-[#E8C589]/10"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <span className="text-xs tracking-[0.2em] text-[#A69B8D]">
+                {cinemaIndex + 1} / {photoExhibits.length}
+              </span>
+              <button
+                onClick={() => setCinemaIndex((cinemaIndex + 1) % photoExhibits.length)}
+                className="rounded-full border border-[#E8C589]/30 p-3 text-[#E8C589] hover:bg-[#E8C589]/10"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

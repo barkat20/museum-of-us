@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
-import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Compass, Lock, Pause, Play } from 'lucide-react';
 import { ExhibitItem, ROOMS, RoomId, RoomMetadata } from '../data/museumContent';
 
 interface CentralHall3DProps {
@@ -57,14 +57,13 @@ function createMinimalPlaqueTexture(
 
   ctx.clearRect(0, 0, 768, 320);
 
-  // Subtle dark frosted pill backing
-  ctx.fillStyle = 'rgba(10, 8, 12, 0.72)';
+  ctx.fillStyle = 'rgba(10, 8, 12, 0.78)';
   ctx.beginPath();
   ctx.roundRect(24, 24, 720, 272, 24);
   ctx.fill();
 
   ctx.strokeStyle = accentHex;
-  ctx.globalAlpha = 0.55;
+  ctx.globalAlpha = 0.6;
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.globalAlpha = 1;
@@ -78,7 +77,7 @@ function createMinimalPlaqueTexture(
   ctx.font = '400 54px "Cormorant Garamond", Georgia, serif';
   ctx.fillText(title, 384, 168);
 
-  ctx.fillStyle = 'rgba(247, 241, 229, 0.65)';
+  ctx.fillStyle = 'rgba(247, 241, 229, 0.68)';
   ctx.font = '300 24px "Plus Jakarta Sans", sans-serif';
   ctx.fillText(subtitle, 384, 232);
 
@@ -86,6 +85,45 @@ function createMinimalPlaqueTexture(
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
   return tex;
+}
+
+function createVolumetricBeamMaterial(hexColor: string, opacity = 0.14): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uColor: { value: new THREE.Color(hexColor) },
+      uOpacity: { value: opacity },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        vNormal = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewPos;
+      void main() {
+        vec3 viewDir = normalize(vViewPos);
+        float fresnel = pow(abs(dot(normalize(vNormal), viewDir)), 1.6);
+        float vFade = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.15, vUv.y);
+        float alpha = fresnel * vFade * uOpacity;
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `,
+  });
 }
 
 export function CentralHall3D({
@@ -96,10 +134,16 @@ export function CentralHall3D({
   const mountRef = useRef<HTMLDivElement>(null);
   const [hoveredRoom, setHoveredRoom] = useState<{
     id: string;
+    eyebrow: string;
     title: string;
     subtitle: string;
+    count: number;
   } | null>(null);
   const [webglError, setWebglError] = useState(false);
+  const [guidedTour, setGuidedTour] = useState(true);
+  const guidedTourRef = useRef(true);
+  guidedTourRef.current = guidedTour;
+
   const targetYawRef = useRef(0);
   const enterDoorRef = useRef<((doorId: string) => void) | null>(null);
 
@@ -114,7 +158,7 @@ export function CentralHall3D({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x060508);
-    scene.fog = new THREE.FogExp2(0x060508, 0.024);
+    scene.fog = new THREE.FogExp2(0x060508, 0.022);
 
     const camera = new THREE.PerspectiveCamera(
       48,
@@ -122,7 +166,7 @@ export function CentralHall3D({
       0.1,
       100
     );
-    camera.position.set(0, 2.05, 5.8);
+    camera.position.set(0, 2.05, 5.4);
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -138,32 +182,29 @@ export function CentralHall3D({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.08;
     container.appendChild(renderer.domElement);
 
-    // Physical studio environment map for genuine brushed gold & glass PBR reflections
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
-    scene.environmentIntensity = 0.55;
+    scene.environmentIntensity = 0.6;
 
-    // Soft Architectural Lighting
     const ambient = new THREE.AmbientLight(0xffe7c7, 0.35);
     scene.add(ambient);
 
-    const keyLight = new THREE.SpotLight(0xf6d598, 85, 36, Math.PI / 3.2, 0.7, 1.3);
+    const keyLight = new THREE.SpotLight(0xf6d598, 95, 36, Math.PI / 3.2, 0.7, 1.3);
     keyLight.position.set(0, 12, 2);
     scene.add(keyLight);
 
-    // Mirror-Polished Black Obsidian Floor (Reflector + dark smoked glass overlay)
+    // Mirror-Polished Black Obsidian Floor
     const reflector = new Reflector(new THREE.CircleGeometry(24, 64), {
       clipBias: 0.003,
       textureWidth: Math.min(window.innerWidth * window.devicePixelRatio, 1024),
       textureHeight: Math.min(window.innerHeight * window.devicePixelRatio, 1024),
-      color: 0x26212a,
+      color: 0x2a2430,
     });
     reflector.rotation.x = -Math.PI / 2;
-    reflector.position.y = 0;
     scene.add(reflector);
 
     const smokedGlassFloor = new THREE.Mesh(
@@ -171,23 +212,22 @@ export function CentralHall3D({
       new THREE.MeshPhysicalMaterial({
         color: 0x08070b,
         transparent: true,
-        opacity: 0.68,
-        roughness: 0.14,
-        metalness: 0.1,
+        opacity: 0.66,
+        roughness: 0.12,
+        metalness: 0.12,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.12,
+        clearcoatRoughness: 0.1,
       })
     );
     smokedGlassFloor.rotation.x = -Math.PI / 2;
     smokedGlassFloor.position.y = 0.004;
     scene.add(smokedGlassFloor);
 
-    // Ultra-fine champagne brass floor hairline rings
     const brassMat = new THREE.MeshPhysicalMaterial({
       color: 0xe8c589,
       metalness: 0.92,
-      roughness: 0.18,
-      clearcoat: 0.8,
+      roughness: 0.16,
+      clearcoat: 0.85,
     });
 
     [3.8, 7.6, 12.2].forEach((r, idx) => {
@@ -205,7 +245,7 @@ export function CentralHall3D({
       scene.add(ring);
     });
 
-    // Sleek Curved Architectural Pavilion Backdrop with vertical Turrell-style light slits
+    // Sleek Curved Architectural Pavilion Backdrop
     const pavilionRadius = 15.6;
     const pavilionWall = new THREE.Mesh(
       new THREE.CylinderGeometry(pavilionRadius, pavilionRadius, 12, 96, 1, true),
@@ -219,10 +259,10 @@ export function CentralHall3D({
     pavilionWall.position.y = 5.5;
     scene.add(pavilionWall);
 
-    // Overhead Architectural Halo Oculus
+    // Overhead Architectural Halo Oculus & Volumetric Skylight Shaft
     const haloRing = new THREE.Mesh(
       new THREE.TorusGeometry(6.8, 0.045, 24, 128),
-      new THREE.MeshBasicMaterial({ color: 0xf4d498, transparent: true, opacity: 0.65 })
+      new THREE.MeshBasicMaterial({ color: 0xf4d498, transparent: true, opacity: 0.7 })
     );
     haloRing.rotation.x = Math.PI / 2;
     haloRing.position.y = 9.2;
@@ -236,7 +276,14 @@ export function CentralHall3D({
     outerHalo.position.y = 8.4;
     scene.add(outerHalo);
 
-    // Minimalist Floating Kinetic Sculpture in Center of Rotunda
+    const centerBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.1, 3.6, 9.4, 48, 1, true),
+      createVolumetricBeamMaterial('#e8c589', 0.14)
+    );
+    centerBeam.position.y = 4.7;
+    scene.add(centerBeam);
+
+    // Minimalist Floating Kinetic Sculpture in Center
     const kineticGroup = new THREE.Group();
     kineticGroup.position.set(0, 2.35, 0);
 
@@ -259,30 +306,41 @@ export function CentralHall3D({
       new THREE.MeshPhysicalMaterial({
         color: 0xfff5e4,
         emissive: 0xe8c589,
-        emissiveIntensity: 0.45,
+        emissiveIntensity: 0.5,
         roughness: 0.05,
         metalness: 0.1,
-        transmission: 0.6,
+        transmission: 0.65,
         thickness: 0.6,
       })
     );
     kineticGroup.add(gRing1, gRing2, gRing3, glassHeartCore);
     scene.add(kineticGroup);
 
-    // Subtle Illuminated Floor Disc beneath kinetic sculpture
-    const centerGlowDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(1.5, 64),
-      new THREE.MeshBasicMaterial({
-        color: 0xe8c589,
-        transparent: true,
-        opacity: 0.12,
-      })
-    );
-    centerGlowDisc.rotation.x = -Math.PI / 2;
-    centerGlowDisc.position.y = 0.008;
-    scene.add(centerGlowDisc);
+    // Two Sleek Minimalist Museum Gallery Benches flanking the center
+    const benchVelvetMat = new THREE.MeshPhysicalMaterial({
+      color: 0x1a141d,
+      roughness: 0.72,
+      metalness: 0.08,
+    });
+    [-3.1, 3.1].forEach((bx) => {
+      const bench = new THREE.Group();
+      bench.position.set(bx, 0, 0);
+      bench.rotation.y = Math.PI / 2;
 
-    // Volumetric Light Cone Shader Material for each Portal
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.12, 0.68), benchVelvetMat);
+      seat.position.y = 0.48;
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.03, 0.72), brassMat);
+      trim.position.y = 0.42;
+      const legL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.56), brassMat);
+      legL.position.set(-0.82, 0.21, 0);
+      const legR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.56), brassMat);
+      legR.position.set(0.82, 0.21, 0);
+
+      bench.add(seat, trim, legL, legR);
+      scene.add(bench);
+    });
+
+    // Light Curtain Shader
     const makeLightCurtainMaterial = (hexColor: string) =>
       new THREE.ShaderMaterial({
         transparent: true,
@@ -315,7 +373,6 @@ export function CentralHall3D({
         `,
       });
 
-    // 8 Sleek Monolithic Arched Portals (7 Exhibition Rooms + 1 Secret Vault)
     const totalDoors = 8;
     const portalRadius = 11.8;
     const archOuterShape = createArchShape(2.35, 4.35, 0.09);
@@ -337,24 +394,30 @@ export function CentralHall3D({
     const clickableMeshes: THREE.Mesh[] = [];
     const portalEntries: {
       id: string;
+      eyebrow: string;
       title: string;
       subtitle: string;
+      count: number;
       angle: number;
       curtainMat: THREE.ShaderMaterial;
       spotlightMat: THREE.MeshBasicMaterial;
+      beamMat: THREE.ShaderMaterial;
     }[] = [];
 
     const uploadedPhotos = exhibits.filter((e) => e.imageData);
 
     for (let i = 0; i < totalDoors; i++) {
-      // Arrange Room 04 dead ahead (angle 0) so Room 01..07 arc cleanly across the hall, Secret Vault behind
       const angle = ((i - 3) / totalDoors) * Math.PI * 2;
       const isSecret = i === 7;
       const room: RoomMetadata | null = isSecret ? null : ROOMS[i];
       const doorId = isSecret ? 'secret' : room!.id;
+      const eyebrow = isSecret ? 'Private Vault' : `Room ${room!.number}`;
       const doorTitle = isSecret ? 'The Secret Exhibition' : room!.title;
-      const doorSubtitle = isSecret ? 'Private Vault · For Maroua' : room!.subtitle;
+      const doorSubtitle = isSecret ? 'Passcode Protected · For Maroua' : room!.subtitle;
       const accentHex = isSecret ? '#C96A6B' : room!.doorGlow;
+      const count = isSecret
+        ? 1
+        : exhibits.filter((e) => e.roomId === room!.id).length;
 
       const group = new THREE.Group();
       const x = Math.sin(angle) * portalRadius;
@@ -362,12 +425,11 @@ export function CentralHall3D({
       group.position.set(x, 0, z);
       group.lookAt(0, 0, 0);
 
-      // Sleek Dark Monolith Backing Fin
       const monolithMat = new THREE.MeshPhysicalMaterial({
         color: 0x0e0c12,
-        roughness: 0.32,
+        roughness: 0.3,
         metalness: 0.25,
-        clearcoat: 0.6,
+        clearcoat: 0.65,
       });
       const leftFin = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.1, 0.42), monolithMat);
       leftFin.position.set(-1.45, 2.55, -0.08);
@@ -375,7 +437,6 @@ export function CentralHall3D({
       rightFin.position.set(1.45, 2.55, -0.08);
       group.add(leftFin, rightFin);
 
-      // Beveled Champagne Gold Archway Frame
       const archMesh = new THREE.Mesh(
         archGeo,
         isSecret
@@ -390,15 +451,19 @@ export function CentralHall3D({
       archMesh.position.set(0, 2.22, 0.02);
       group.add(archMesh);
 
-      // Luminous Volumetric Light Curtain inside the Arch
       const curtainMat = makeLightCurtainMaterial(accentHex);
       const curtain = new THREE.Mesh(innerPortalGeo, curtainMat);
       curtain.position.set(0, 0.02, -0.04);
-      curtain.userData = { doorId, title: doorTitle, subtitle: doorSubtitle };
+      curtain.userData = {
+        doorId,
+        eyebrow,
+        title: doorTitle,
+        subtitle: doorSubtitle,
+        count,
+      };
       group.add(curtain);
       clickableMeshes.push(curtain);
 
-      // Subtle framed memory preview suspended behind the light curtain if available
       const previewExhibit = !isSecret
         ? uploadedPhotos.find((e) => e.roomId === room!.id)
         : undefined;
@@ -406,7 +471,7 @@ export function CentralHall3D({
         const previewMat = new THREE.MeshBasicMaterial({
           color: 0xffffff,
           transparent: true,
-          opacity: 0.55,
+          opacity: 0.62,
         });
         new THREE.TextureLoader().load(previewExhibit.imageData, (tex) => {
           tex.colorSpace = THREE.SRGBColorSpace;
@@ -421,11 +486,19 @@ export function CentralHall3D({
         group.add(previewPlane);
       }
 
-      // Soft Floor Light Pool spilling out of Portal
+      // Volumetric Spotlight Cone in front of each Portal
+      const beamMat = createVolumetricBeamMaterial(accentHex, 0.1);
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.4, 2.1, 7.2, 32, 1, true),
+        beamMat
+      );
+      beam.position.set(0, 3.6, 1.25);
+      group.add(beam);
+
       const floorPoolMat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(accentHex),
         transparent: true,
-        opacity: 0.14,
+        opacity: 0.16,
       });
       const floorPool = new THREE.Mesh(new THREE.CircleGeometry(1.85, 48), floorPoolMat);
       floorPool.rotation.x = -Math.PI / 2;
@@ -433,9 +506,8 @@ export function CentralHall3D({
       floorPool.position.set(0, 0.012, 1.4);
       group.add(floorPool);
 
-      // Minimalist Floating Glass Museum Plaque above Arch
       const plaqueTex = createMinimalPlaqueTexture(
-        isSecret ? 'Private Vault' : `Room ${room!.number}`,
+        eyebrow,
         doorTitle,
         doorSubtitle,
         accentHex
@@ -449,7 +521,6 @@ export function CentralHall3D({
       group.add(plaque);
       clickableMeshes.push(plaque);
 
-      // Vertical architectural light slit on wall between portals
       const slitAngle = angle + Math.PI / totalDoors;
       const sx = Math.sin(slitAngle) * (pavilionRadius - 0.12);
       const sz = -Math.cos(slitAngle) * (pavilionRadius - 0.12);
@@ -458,7 +529,7 @@ export function CentralHall3D({
         new THREE.MeshBasicMaterial({
           color: 0xe8c589,
           transparent: true,
-          opacity: 0.22,
+          opacity: 0.25,
           side: THREE.DoubleSide,
         })
       );
@@ -469,16 +540,18 @@ export function CentralHall3D({
       scene.add(group);
       portalEntries.push({
         id: doorId,
+        eyebrow,
         title: doorTitle,
         subtitle: doorSubtitle,
+        count,
         angle,
         curtainMat,
         spotlightMat: floorPoolMat,
+        beamMat,
       });
     }
 
-    // Subtle Drift of Atmospheric Dust Motes
-    const moteCount = 140;
+    const moteCount = 150;
     const motePos = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
       motePos[i * 3] = (Math.random() - 0.5) * 24;
@@ -491,14 +564,13 @@ export function CentralHall3D({
       moteGeo,
       new THREE.PointsMaterial({
         color: 0xf4d8a3,
-        size: 0.035,
+        size: 0.036,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.45,
       })
     );
     scene.add(motes);
 
-    // Silky-Smooth Gallery Camera & Inertia (No "Old Game" Controls)
     let yaw = 0;
     let pitch = 0.03;
     let targetPitch = 0.03;
@@ -514,6 +586,7 @@ export function CentralHall3D({
     enterDoorRef.current = (doorId: string) => {
       const target = portalEntries.find((p) => p.id === doorId);
       if (!target) return;
+      setGuidedTour(false);
       targetYawRef.current = target.angle;
       flyingToDoor = { id: target.id, angle: target.angle };
       window.setTimeout(() => {
@@ -550,6 +623,7 @@ export function CentralHall3D({
         const dx = e.clientX - prevX;
         const dy = e.clientY - prevY;
         dragDistance += Math.hypot(dx, dy);
+        if (dragDistance > 6) setGuidedTour(false);
         targetYawRef.current -= dx * 0.0042;
         targetPitch = THREE.MathUtils.clamp(targetPitch - dy * 0.0022, -0.14, 0.28);
         prevX = e.clientX;
@@ -574,6 +648,7 @@ export function CentralHall3D({
     const onWheel = (e: WheelEvent) => {
       if (flyingToDoor) return;
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        setGuidedTour(false);
         targetYawRef.current += e.deltaX * 0.0018;
       }
     };
@@ -617,10 +692,12 @@ export function CentralHall3D({
           -Math.cos(flyingToDoor.angle) * portalRadius
         );
       } else {
+        if (guidedTourRef.current && !isDragging && !activeHoverId) {
+          targetYawRef.current += 0.0014;
+        }
         yaw += (targetYawRef.current - yaw) * 0.065;
         pitch += (targetPitch - pitch) * 0.065;
 
-        // Orbit gently inside the rotunda around the kinetic centerpiece
         const camOrbit = 4.9;
         camera.position.x +=
           (-Math.sin(yaw) * camOrbit + pointerParallaxX - camera.position.x) * 0.08;
@@ -645,8 +722,10 @@ export function CentralHall3D({
             hitData
               ? {
                   id: hitData.doorId as string,
+                  eyebrow: hitData.eyebrow as string,
                   title: hitData.title as string,
                   subtitle: hitData.subtitle as string,
+                  count: hitData.count as number,
                 }
               : null
           );
@@ -657,11 +736,14 @@ export function CentralHall3D({
       portalEntries.forEach((p) => {
         p.curtainMat.uniforms.uTime.value = t;
         const isHot = activeHoverId === p.id || flyingToDoor?.id === p.id;
-        const targetInt = isHot ? 0.92 : 0.48;
+        const targetInt = isHot ? 0.94 : 0.48;
         p.curtainMat.uniforms.uIntensity.value +=
           (targetInt - p.curtainMat.uniforms.uIntensity.value) * 0.1;
-        const targetPool = isHot ? 0.34 : 0.14;
+        const targetPool = isHot ? 0.36 : 0.16;
         p.spotlightMat.opacity += (targetPool - p.spotlightMat.opacity) * 0.1;
+        const targetBeam = isHot ? 0.24 : 0.09;
+        p.beamMat.uniforms.uOpacity.value +=
+          (targetBeam - p.beamMat.uniforms.uOpacity.value) * 0.1;
       });
 
       renderer.render(scene, camera);
@@ -699,30 +781,56 @@ export function CentralHall3D({
       <div ref={mountRef} className="h-full w-full" />
 
       {/* Minimal Architectural HUD */}
-      <div className="pointer-events-none absolute inset-x-0 top-5 flex items-center justify-between px-5 sm:px-8">
-        <div className="rounded-full border border-[#E8C589]/25 bg-[#09080A]/65 px-4 py-1.5 backdrop-blur-xl">
-          <span className="text-[11px] tracking-[0.22em] text-[#E8C589]/90 uppercase">
-            Drag to Explore · Click Any Glowing Archway
-          </span>
+      <div className="pointer-events-none absolute inset-x-0 top-5 flex flex-wrap items-start justify-between gap-3 px-5 sm:px-8">
+        <div className="pointer-events-auto flex items-center gap-2">
+          <div className="rounded-full border border-[#E8C589]/25 bg-[#09080A]/70 px-4 py-1.5 backdrop-blur-xl">
+            <span className="flex items-center gap-2 text-[11px] tracking-[0.2em] text-[#E8C589]/90 uppercase">
+              <Compass className="h-3.5 w-3.5" />
+              Drag to Look · Click Any Portal
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGuidedTour((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#E8C589]/30 bg-[#09080A]/75 px-3.5 py-1.5 text-[11px] tracking-[0.16em] text-[#F7F1E5] uppercase backdrop-blur-xl transition hover:border-[#E8C589]"
+          >
+            {guidedTour ? (
+              <>
+                <Pause className="h-3 w-3 text-[#E8C589]" />
+                Tour On
+              </>
+            ) : (
+              <>
+                <Play className="h-3 w-3 text-[#E8C589]" />
+                Guided Tour
+              </>
+            )}
+          </button>
         </div>
 
         {hoveredRoom && (
-          <div className="rounded-full border border-[#E8C589]/55 bg-[#0c0a0e]/85 px-5 py-2 shadow-xl backdrop-blur-xl">
-            <span className="font-serif-museum text-base text-[#F7F1E5]">
+          <div className="rounded-2xl border border-[#E8C589]/55 bg-[#0c0a0e]/90 px-5 py-3 shadow-2xl backdrop-blur-xl">
+            <p className="text-[10px] tracking-[0.24em] text-[#E8C589] uppercase">
+              {hoveredRoom.eyebrow}
+            </p>
+            <p className="font-serif-museum text-xl text-[#F7F1E5]">
               {hoveredRoom.title}
-            </span>
-            <span className="ml-2 text-xs tracking-[0.18em] text-[#E8C589] uppercase">
-              Enter →
-            </span>
+            </p>
+            <p className="mt-0.5 text-xs text-[#A69B8D]">
+              {hoveredRoom.subtitle} · Click to Enter →
+            </p>
           </div>
         )}
       </div>
 
-      {/* Sleek Bottom Rotunda Compass Strip (Orbit & Quick-Glide to Any Door) */}
+      {/* Sleek Bottom Rotunda Compass Strip */}
       <div className="absolute inset-x-4 bottom-4 flex items-center justify-between gap-2 rounded-2xl border border-[#E8C589]/20 bg-[#09080A]/75 px-3 py-2 backdrop-blur-xl sm:inset-x-8">
         <button
           type="button"
-          onClick={() => (targetYawRef.current -= Math.PI / 4)}
+          onClick={() => {
+            setGuidedTour(false);
+            targetYawRef.current -= Math.PI / 4;
+          }}
           aria-label="Rotate left"
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 text-[#E8C589] transition hover:border-[#E8C589]/50 hover:bg-[#E8C589]/10"
         >
@@ -752,7 +860,10 @@ export function CentralHall3D({
 
         <button
           type="button"
-          onClick={() => (targetYawRef.current += Math.PI / 4)}
+          onClick={() => {
+            setGuidedTour(false);
+            targetYawRef.current += Math.PI / 4;
+          }}
           aria-label="Rotate right"
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 text-[#E8C589] transition hover:border-[#E8C589]/50 hover:bg-[#E8C589]/10"
         >

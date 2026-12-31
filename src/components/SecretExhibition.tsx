@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft,
+  Delete,
   Film,
   Gift,
   Heart,
   KeyRound,
   Lock,
+  RotateCcw,
   Sparkles,
 } from 'lucide-react';
 import {
@@ -14,6 +16,7 @@ import {
   SECRET_POEM_CONTENT,
   SecretExhibitionPayload,
 } from '../data/museumContent';
+import { EntranceCanvas } from './EntranceCanvas';
 
 interface SecretExhibitionProps {
   onBackToHall: () => void;
@@ -24,7 +27,6 @@ function getEmbedUrl(rawUrl: string): { type: 'iframe' | 'video'; src: string } 
   const url = rawUrl.trim();
   if (!url) return null;
 
-  // Google Drive file link -> preview embed
   const driveMatch = url.match(/drive\.google\.com\/file\/d\/([^/]+)/);
   if (driveMatch) {
     return {
@@ -33,7 +35,6 @@ function getEmbedUrl(rawUrl: string): { type: 'iframe' | 'video'; src: string } 
     };
   }
 
-  // YouTube watch or share link -> embed
   const ytMatch = url.match(
     /(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{6,})/
   );
@@ -60,10 +61,8 @@ export function SecretExhibition({
     'poemTitle' | 'poemSubtitle' | 'poemVerses' | 'poemSignature' | 'videoRevealLead'
   > | null>(null);
 
-  // Staged emotional reveal state:
-  // 1) Poem reveals line by line
-  // 2) After poem finishes, videoRevealLead & video stage + rest of vault appear
   const [revealedLines, setRevealedLines] = useState(0);
+  const [poemRunKey, setPoemRunKey] = useState(0);
   const [showRestOfVault, setShowRestOfVault] = useState(false);
   const [surpriseOpened, setSurpriseOpened] = useState(false);
   const [activePhoto, setActivePhoto] = useState<ExhibitItem | null>(null);
@@ -98,10 +97,11 @@ export function SecretExhibition({
       });
     }, 380);
     return () => window.clearInterval(timer);
-  }, [secretData]);
+  }, [secretData, poemRunKey]);
 
-  const handleUnlock = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleUnlock = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!passcode) return;
     setError('');
     setUnlocking(true);
     try {
@@ -135,31 +135,36 @@ export function SecretExhibition({
     );
   }
 
-  // LOCKED VAULT VIEW
+  // LOCKED VAULT VIEW WITH BRASS KEYPAD
   if (!secretData) {
+    const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
     return (
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="museum-spotlight flex min-h-screen flex-col items-center justify-center px-4 pt-20 pb-16"
+        className="museum-spotlight relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 pt-20 pb-16"
       >
-        <div className="museum-frame relative w-full max-w-md rounded-3xl bg-[#121015]/90 p-8 text-center sm:p-10">
-          <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full border border-[#C96A6B]/45 bg-[#C96A6B]/10">
-            <Lock className="h-7 w-7 text-[#C96A6B]" />
+        <div className="pointer-events-none fixed inset-0 opacity-50">
+          <EntranceCanvas />
+        </div>
+
+        <div className="museum-frame relative z-10 w-full max-w-md rounded-3xl bg-[#121015]/90 p-7 text-center backdrop-blur-xl sm:p-10">
+          <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full border border-[#C96A6B]/45 bg-[#C96A6B]/10">
+            <Lock className="h-6 w-6 text-[#C96A6B]" />
           </div>
           <p className="text-[11px] tracking-[0.3em] text-[#C96A6B] uppercase">
             Private Vault · For Maroua Only
           </p>
-          <h1 className="font-serif-museum mt-3 text-4xl font-light text-[#F7F1E5]">
+          <h1 className="font-serif-museum mt-2 text-4xl font-light text-[#F7F1E5]">
             The Secret Exhibition
           </h1>
-          <p className="mt-3 text-sm leading-relaxed text-[#A69B8D]">
+          <p className="mt-2.5 text-sm leading-relaxed text-[#A69B8D]">
             Beyond this door lies a poem written for your heart, a voice you love,
             our most treasured frames, and one final surprise.
           </p>
 
-          <form onSubmit={handleUnlock} className="mt-8 space-y-4">
+          <form onSubmit={handleUnlock} className="mt-6 space-y-4">
             <div className="relative">
               <KeyRound className="absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#E8C589]/70" />
               <input
@@ -168,8 +173,44 @@ export function SecretExhibition({
                 value={passcode}
                 onChange={(e) => setPasscode(e.target.value)}
                 placeholder="Enter the secret key..."
-                className="w-full rounded-full border border-[#E8C589]/35 bg-[#09080A] py-3.5 pr-4 pl-11 text-center tracking-[0.3em] text-[#F7F1E5] placeholder:tracking-normal placeholder:text-[#A69B8D]/60 focus:border-[#E8C589] focus:outline-none"
+                className="w-full rounded-full border border-[#E8C589]/35 bg-[#09080A] py-3 pr-4 pl-11 text-center text-lg tracking-[0.35em] text-[#F7F1E5] placeholder:text-sm placeholder:tracking-normal placeholder:text-[#A69B8D]/60 focus:border-[#E8C589] focus:outline-none"
               />
+            </div>
+
+            {/* Tactile Brass Vault Keypad */}
+            <div className="mx-auto grid max-w-[260px] grid-cols-3 gap-2.5 pt-1">
+              {digits.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setPasscode((p) => (p.length < 16 ? p + d : p))}
+                  className="flex h-12 items-center justify-center rounded-xl border border-[#E8C589]/25 bg-[#09080A]/80 font-serif-museum text-xl text-[#F7F1E5] transition hover:border-[#E8C589] hover:bg-[#E8C589]/10 active:scale-95"
+                >
+                  {d}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setPasscode('')}
+                className="flex h-12 items-center justify-center rounded-xl border border-white/10 bg-[#09080A]/60 text-[11px] tracking-[0.12em] text-[#A69B8D] uppercase hover:text-[#F7F1E5]"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => setPasscode((p) => (p.length < 16 ? p + '0' : p))}
+                className="flex h-12 items-center justify-center rounded-xl border border-[#E8C589]/25 bg-[#09080A]/80 font-serif-museum text-xl text-[#F7F1E5] transition hover:border-[#E8C589] hover:bg-[#E8C589]/10 active:scale-95"
+              >
+                0
+              </button>
+              <button
+                type="button"
+                aria-label="Backspace"
+                onClick={() => setPasscode((p) => p.slice(0, -1))}
+                className="flex h-12 items-center justify-center rounded-xl border border-white/10 bg-[#09080A]/60 text-[#A69B8D] hover:text-[#F7F1E5]"
+              >
+                <Delete className="h-4 w-4" />
+              </button>
             </div>
 
             {error && <p className="text-xs text-[#C96A6B]">{error}</p>}
@@ -202,27 +243,40 @@ export function SecretExhibition({
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      className="museum-spotlight min-h-screen px-4 pt-24 pb-28 sm:px-8"
+      className="museum-spotlight relative min-h-screen overflow-hidden px-4 pt-24 pb-28 sm:px-8"
     >
-      <div className="mx-auto max-w-4xl space-y-16">
+      <div className="pointer-events-none fixed inset-0 opacity-45">
+        <EntranceCanvas />
+      </div>
+
+      <div className="relative z-10 mx-auto max-w-4xl space-y-16">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <button
             onClick={onBackToHall}
-            className="inline-flex items-center gap-2 rounded-full border border-[#E8C589]/30 bg-[#121015]/80 px-4 py-2 text-xs tracking-[0.18em] text-[#E8C589] uppercase transition hover:bg-[#E8C589]/10"
+            className="inline-flex items-center gap-2 rounded-full border border-[#E8C589]/30 bg-[#121015]/80 px-4 py-2 text-xs tracking-[0.18em] text-[#E8C589] uppercase backdrop-blur-md transition hover:bg-[#E8C589]/10"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Central Hall
           </button>
 
-          <button
-            onClick={() => {
-              setRevealedLines(SECRET_POEM_CONTENT.verses.length);
-              setShowRestOfVault(true);
-            }}
-            className="text-xs tracking-[0.15em] text-[#A69B8D] underline-offset-4 hover:text-[#E8C589] hover:underline"
-          >
-            {showRestOfVault ? 'Vault Fully Revealed' : 'Reveal All Immediately'}
-          </button>
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => setPoemRunKey((k) => k + 1)}
+              className="inline-flex items-center gap-1.5 text-xs tracking-[0.15em] text-[#A69B8D] hover:text-[#E8C589]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Replay Poem
+            </button>
+            <button
+              onClick={() => {
+                setRevealedLines(SECRET_POEM_CONTENT.verses.length);
+                setShowRestOfVault(true);
+              }}
+              className="text-xs tracking-[0.15em] text-[#A69B8D] underline-offset-4 hover:text-[#E8C589] hover:underline"
+            >
+              {showRestOfVault ? 'Vault Fully Revealed' : 'Reveal All'}
+            </button>
+          </div>
         </div>
 
         {/* PART 1: ILLUMINATED ARABIC POEM MANUSCRIPT */}
@@ -230,7 +284,7 @@ export function SecretExhibition({
           dir="rtl"
           className="parchment-letter museum-frame relative overflow-hidden rounded-3xl p-8 text-center sm:p-14"
         >
-          <div className="pointer-events-none absolute inset-0 border border-[#E8C589]/15 m-3 rounded-2xl" />
+          <div className="pointer-events-none absolute inset-0 m-3 rounded-2xl border border-[#E8C589]/15" />
           <p className="font-arabic-poem text-sm text-[#E8C589]/80">
             مخطوطة خاصة · الغرفة السرية
           </p>
@@ -246,7 +300,7 @@ export function SecretExhibition({
           <div className="space-y-2.5">
             {SECRET_POEM_CONTENT.verses.slice(0, revealedLines).map((line, i) => (
               <motion.p
-                key={i}
+                key={`${poemRunKey}-${i}`}
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.45 }}
@@ -282,7 +336,6 @@ export function SecretExhibition({
               transition={{ duration: 0.8 }}
               className="space-y-16"
             >
-              {/* Exact Arabic transition sentence before video */}
               <div dir="rtl" className="py-4 text-center">
                 <Sparkles className="mx-auto mb-3 h-5 w-5 text-[#E8C589]" />
                 <p className="font-arabic-display text-2xl text-[#E8C589] sm:text-4xl">
@@ -291,7 +344,7 @@ export function SecretExhibition({
               </div>
 
               {/* Video Message Theater */}
-              <section className="museum-frame overflow-hidden rounded-3xl bg-[#121015]/90 p-6 sm:p-10">
+              <section className="museum-frame overflow-hidden rounded-3xl bg-[#121015]/90 p-6 backdrop-blur-xl sm:p-10">
                 <div className="mb-5 flex items-center justify-between gap-4">
                   <div>
                     <p className="text-[11px] tracking-[0.25em] text-[#E8C589] uppercase">

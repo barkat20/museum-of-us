@@ -4,13 +4,16 @@ import {
   ArrowLeft,
   Calendar,
   CheckCircle2,
+  ExternalLink,
   ImagePlus,
   KeyRound,
   LogOut,
+  Pencil,
   Plus,
   ShieldCheck,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
@@ -102,8 +105,10 @@ export function AdminDashboard({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [pickerErr, setPickerErr] = useState<string | null>(null);
   const [importingBatch, setImportingBatch] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
 
-  // New / Edit Exhibit Form
+  // Add / Edit Exhibit Form
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [exRoomId, setExRoomId] = useState<RoomId | 'secret'>('room-02');
   const [exTitle, setExTitle] = useState('');
   const [exSubtitle, setExSubtitle] = useState('');
@@ -224,6 +229,25 @@ export function AdminDashboard({
     await loadDashboard();
   };
 
+  const startEditExhibit = (ex: ExhibitItem) => {
+    setEditingId(ex.id);
+    setExRoomId(ex.roomId);
+    setExTitle(ex.title);
+    setExSubtitle(ex.subtitle || '');
+    setExStory(ex.story);
+    setExImageData(ex.imageData || '');
+    setExOrder(ex.displayOrder || 1);
+    setStatusMsg(`Editing "${ex.title}". Upload a photo or update the story, then save.`);
+  };
+
+  const clearExhibitForm = () => {
+    setEditingId(null);
+    setExTitle('');
+    setExSubtitle('');
+    setExStory('');
+    setExImageData('');
+  };
+
   const handlePhotoUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setPickerErr(null);
@@ -242,7 +266,6 @@ export function AdminDashboard({
       return;
     }
 
-    // Batch multi-photo upload directly into selected room
     setImportingBatch(true);
     setStatusMsg(null);
     try {
@@ -261,7 +284,7 @@ export function AdminDashboard({
             subtitle: 'Curated Photograph · Click Edit to Add Date',
             story:
               exStory.trim() ||
-              'A treasured photograph added to our museum. Open Curator Studio to write the full memory behind this day.',
+              'A treasured photograph added to our museum. Click Edit in Curator Studio to write the full memory behind this day.',
             imageData: compressed,
             displayOrder: exOrder + i,
             isPlaceholder: false,
@@ -310,7 +333,7 @@ export function AdminDashboard({
               title: cleanTitle.slice(0, 160),
               subtitle: 'Imported from Google Drive',
               story:
-                'A favorite moment chosen from Google. Open Curator Studio to add the story of this day.',
+                'A favorite moment chosen from Google. Click Edit in Curator Studio to add the story of this day.',
               imageData: compressed,
               displayOrder: exOrder + i,
               isPlaceholder: false,
@@ -329,7 +352,7 @@ export function AdminDashboard({
     }
   };
 
-  const handleAddExhibit = async (e: React.FormEvent) => {
+  const handleSaveExhibit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setStatusMsg(null);
@@ -339,6 +362,7 @@ export function AdminDashboard({
         method: 'POST',
         headers,
         body: JSON.stringify({
+          id: editingId || undefined,
           roomId: exRoomId,
           title: exTitle,
           subtitle: exSubtitle,
@@ -349,11 +373,8 @@ export function AdminDashboard({
         }),
       });
       if (!res.ok) throw new Error('Save failed');
-      setExTitle('');
-      setExSubtitle('');
-      setExStory('');
-      setExImageData('');
-      setStatusMsg('Exhibit saved to the museum.');
+      clearExhibitForm();
+      setStatusMsg(editingId ? 'Exhibit updated in the museum.' : 'Exhibit published to the museum.');
       await loadDashboard();
       onDataUpdated();
     } catch {
@@ -366,6 +387,7 @@ export function AdminDashboard({
   const handleDeleteExhibit = async (id: string) => {
     const headers = await getAuthHeaders();
     await fetch(`/api/admin/exhibits/${id}`, { method: 'DELETE', headers });
+    if (editingId === id) clearExhibitForm();
     await loadDashboard();
     onDataUpdated();
   };
@@ -493,7 +515,7 @@ export function AdminDashboard({
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-[#A69B8D]">
               Sign in with Google to upload multiple photos from your phone&apos;s Google
-              Photos gallery or Google Drive, write stories for each room, seal 2027 time
+              Photos gallery or computer, edit any exhibit frame, seal 2027 time
               capsules, and attach your Secret Exhibition video message.
             </p>
             <button
@@ -586,13 +608,25 @@ export function AdminDashboard({
             {tab === 'exhibits' && (
               <div className="grid gap-8 lg:grid-cols-5">
                 <form
-                  onSubmit={handleAddExhibit}
+                  onSubmit={handleSaveExhibit}
                   className="museum-frame space-y-4 rounded-2xl bg-[#121015]/85 p-6 lg:col-span-2"
                 >
-                  <h2 className="font-serif-museum flex items-center gap-2 text-2xl text-[#F7F1E5]">
-                    <ImagePlus className="h-5 w-5 text-[#E8C589]" />
-                    Add Photos & Memories
-                  </h2>
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-serif-museum flex items-center gap-2 text-2xl text-[#F7F1E5]">
+                      <ImagePlus className="h-5 w-5 text-[#E8C589]" />
+                      {editingId ? 'Edit Exhibit' : 'Add Photos & Memories'}
+                    </h2>
+                    {editingId && (
+                      <button
+                        type="button"
+                        onClick={clearExhibitForm}
+                        className="inline-flex items-center gap-1 text-xs text-[#A69B8D] hover:text-[#F7F1E5]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        Cancel
+                      </button>
+                    )}
+                  </div>
 
                   <div>
                     <label className="mb-1 block text-[11px] tracking-[0.18em] text-[#A69B8D] uppercase">
@@ -612,13 +646,31 @@ export function AdminDashboard({
                     </select>
                   </div>
 
-                  {/* Photo Import Options */}
-                  <div className="space-y-3 rounded-xl border border-dashed border-[#E8C589]/35 bg-[#09080A]/65 p-4">
-                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#E8C589]/35 bg-[#E8C589]/10 py-2.5 text-xs tracking-[0.14em] text-[#E8C589] uppercase hover:bg-[#E8C589]/20">
-                      <Upload className="h-4 w-4" />
-                      {importingBatch
-                        ? 'Importing...'
-                        : 'Select 1 or Multiple Photos (Phone / Google Photos)'}
+                  {/* Drag & Drop + Google Photos Shortcut + Google Picker */}
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragActive(true);
+                    }}
+                    onDragLeave={() => setDragActive(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDragActive(false);
+                      handlePhotoUpload(e.dataTransfer.files);
+                    }}
+                    className={`space-y-3 rounded-xl border border-dashed p-4 transition ${
+                      dragActive
+                        ? 'border-[#E8C589] bg-[#E8C589]/10'
+                        : 'border-[#E8C589]/35 bg-[#09080A]/65'
+                    }`}
+                  >
+                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#E8C589]/35 bg-[#E8C589]/10 px-3 py-2.5 text-center text-xs tracking-[0.12em] text-[#E8C589] uppercase hover:bg-[#E8C589]/20">
+                      <Upload className="h-4 w-4 shrink-0" />
+                      <span>
+                        {importingBatch
+                          ? 'Importing...'
+                          : 'Select 1 or Multiple Photos (Phone / Google Photos)'}
+                      </span>
                       <input
                         type="file"
                         multiple
@@ -628,42 +680,28 @@ export function AdminDashboard({
                       />
                     </label>
 
-                    <button
-                      type="button"
-                      disabled={importingBatch || !hasGoogleClientId}
-                      onClick={handleGooglePickerImport}
-                      className="gsi-material-button inline-flex w-full items-center justify-center gap-2.5 rounded-lg border border-neutral-600 bg-neutral-900 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 disabled:opacity-45"
-                    >
-                      <svg
-                        version="1.1"
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 48 48"
-                        className="h-4 w-4 shrink-0"
-                        aria-hidden="true"
+                    <div className="grid grid-cols-1 gap-2">
+                      <a
+                        href="https://photos.google.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-[#121015] px-3 py-2 text-xs text-[#F7F1E5] transition hover:border-[#E8C589]/50 hover:text-[#E8C589]"
                       >
-                        <path
-                          fill="#EA4335"
-                          d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                        />
-                        <path
-                          fill="#4285F4"
-                          d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                        />
-                      </svg>
-                      <span>
-                        {hasGoogleClientId
-                          ? 'Pick from Google Drive / Images'
-                          : 'Google Drive Picker (Needs Client ID)'}
-                      </span>
-                    </button>
+                        <ExternalLink className="h-3.5 w-3.5 text-[#E8C589]" />
+                        Open Google Photos in New Tab (Download / Drag Here)
+                      </a>
+
+                      {hasGoogleClientId && (
+                        <button
+                          type="button"
+                          disabled={importingBatch}
+                          onClick={handleGooglePickerImport}
+                          className="gsi-material-button inline-flex w-full items-center justify-center gap-2.5 rounded-lg border border-neutral-600 bg-neutral-900 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 disabled:opacity-45"
+                        >
+                          <span>Pick from Google Drive / Images</span>
+                        </button>
+                      )}
+                    </div>
 
                     <input
                       value={exImageData.startsWith('data:') ? '' : exImageData}
@@ -720,7 +758,11 @@ export function AdminDashboard({
                     className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#E8C589] py-3 text-xs font-semibold tracking-[0.2em] text-[#09080A] uppercase hover:bg-[#f2d6a3]"
                   >
                     <Plus className="h-4 w-4" />
-                    {saving ? 'Saving...' : 'Publish Single Exhibit'}
+                    {saving
+                      ? 'Saving...'
+                      : editingId
+                      ? 'Save Changes'
+                      : 'Publish Single Exhibit'}
                   </button>
                 </form>
 
@@ -732,7 +774,11 @@ export function AdminDashboard({
                     {exhibits.map((ex) => (
                       <div
                         key={ex.id}
-                        className="flex items-start justify-between gap-4 rounded-xl border border-[#E8C589]/20 bg-[#121015]/80 p-4"
+                        className={`flex items-start justify-between gap-4 rounded-xl border p-4 transition ${
+                          editingId === ex.id
+                            ? 'border-[#E8C589] bg-[#1a1520]'
+                            : 'border-[#E8C589]/20 bg-[#121015]/80'
+                        }`}
                       >
                         <div className="flex items-start gap-3">
                           {ex.imageData ? (
@@ -758,13 +804,22 @@ export function AdminDashboard({
                             </p>
                           </div>
                         </div>
-                        <button
-                          onClick={() => handleDeleteExhibit(ex.id)}
-                          aria-label="Delete exhibit"
-                          className="rounded-lg p-2 text-[#A69B8D] hover:bg-[#C96A6B]/15 hover:text-[#C96A6B]"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            onClick={() => startEditExhibit(ex)}
+                            aria-label="Edit exhibit"
+                            className="rounded-lg p-2 text-[#A69B8D] hover:bg-[#E8C589]/15 hover:text-[#E8C589]"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteExhibit(ex.id)}
+                            aria-label="Delete exhibit"
+                            className="rounded-lg p-2 text-[#A69B8D] hover:bg-[#C96A6B]/15 hover:text-[#C96A6B]"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
