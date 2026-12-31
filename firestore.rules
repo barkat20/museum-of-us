@@ -1,0 +1,69 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection museum_exhibits (ID: auto/seed) -> server-managed ExhibitItem records
+// - Collection museum_capsules (ID: auto/seed) -> server-managed TimeCapsule records with 2027 unlock dates
+// - Collection museum_secret (ID: main) -> server-managed SecretConfig (passcodeHash, letter, video, final surprise)
+// - Collection museum_config (ID: curator) -> server-managed CuratorConfig (curatorUid, curatorEmail, recipientName)
+// - Collection keepsake_notes (ID: auto) -> ownerId: string (required, immutable, <=128), authorName: string (required, <=80), title: string (required, <=140), message: string (required, <=2000), targetYear: string (optional, <=32), createdAt: string (required, immutable, <=64)
+//
+// Access Matrix:
+// - museum_exhibits, museum_capsules, museum_secret, museum_config -> read/write: server-only via firebase-admin (client access denied)
+// - keepsake_notes -> get/list: authenticated owner (resource.data.ownerId == request.auth.uid); create: authenticated user with ownerId == request.auth.uid and valid schema; update: authenticated owner with immutable ownerId/createdAt and valid schema; delete: authenticated owner
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidKeepsakeNote(data) {
+      return data.keys().hasAll(['ownerId', 'authorName', 'title', 'message', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'authorName', 'title', 'message', 'targetYear', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.authorName is string && data.authorName.size() > 0 && data.authorName.size() <= 80
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 140
+        && data.message is string && data.message.size() > 0 && data.message.size() <= 2000
+        && (!('targetYear' in data) || (data.targetYear is string && data.targetYear.size() <= 32))
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64;
+    }
+
+    // Server-owned collections (managed exclusively via firebase-admin in server.js)
+    match /museum_exhibits/{exhibitId} {
+      allow read, write: if false;
+    }
+
+    match /museum_capsules/{capsuleId} {
+      allow read, write: if false;
+    }
+
+    match /museum_secret/{docId} {
+      allow read, write: if false;
+    }
+
+    match /museum_config/{docId} {
+      allow read, write: if false;
+    }
+
+    // Room 07: The Unfinished Story — user-owned keepsake notes
+    match /keepsake_notes/{noteId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidKeepsakeNote(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidKeepsakeNote(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

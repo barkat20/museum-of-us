@@ -1,0 +1,230 @@
+{
+  "entities": {
+    "ExhibitItem": {
+      "title": "ExhibitItem",
+      "description": "A curated memory, photograph, milestone, or dream item displayed inside one of the seven museum rooms",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Target exhibition room identifier",
+          "maxLength": 40,
+          "pattern": "^(room-0[1-7]|secret)$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the exhibit",
+          "maxLength": 160
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Optional date, place, or short subtitle",
+          "maxLength": 160
+        },
+        "story": {
+          "type": "string",
+          "description": "Narrative or reflection behind this memory",
+          "maxLength": 5000
+        },
+        "imageData": {
+          "type": "string",
+          "description": "Optional image URL or compressed base64 data URI",
+          "maxLength": 700000
+        },
+        "displayOrder": {
+          "type": "integer",
+          "description": "Ordering weight within the room"
+        },
+        "isPlaceholder": {
+          "type": "boolean",
+          "description": "Whether this item awaits personal curation in the admin dashboard"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last update",
+          "maxLength": 64
+        }
+      },
+      "required": ["roomId", "title", "story", "displayOrder"]
+    },
+    "TimeCapsule": {
+      "title": "TimeCapsule",
+      "description": "A 2027 time capsule message unlocked on a specific date",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Title of the time capsule",
+          "maxLength": 160
+        },
+        "occasion": {
+          "type": "string",
+          "description": "Occasion label (e.g., Anniversary, Birthday, Winter Night)",
+          "maxLength": 120
+        },
+        "unlockDate": {
+          "type": "string",
+          "description": "ISO date string (YYYY-MM-DD) when the capsule unlocks",
+          "maxLength": 32
+        },
+        "message": {
+          "type": "string",
+          "description": "Sealed letter revealed once unlockDate is reached",
+          "maxLength": 6000
+        },
+        "sealLabel": {
+          "type": "string",
+          "description": "Wax seal emblem text",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp",
+          "maxLength": 64
+        }
+      },
+      "required": ["title", "unlockDate", "message"]
+    },
+    "SecretConfig": {
+      "title": "SecretConfig",
+      "description": "Server-managed configuration and content for the Secret Exhibition",
+      "type": "object",
+      "properties": {
+        "passcodeHash": {
+          "type": "string",
+          "description": "Salted SHA-256 hash of the secret room passcode",
+          "maxLength": 200
+        },
+        "letterTitle": {
+          "type": "string",
+          "description": "Heading of the personal handwritten letter",
+          "maxLength": 160
+        },
+        "letterBody": {
+          "type": "string",
+          "description": "Full text of the handwritten letter for Maroua",
+          "maxLength": 10000
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "URL or embed link for the personal video message",
+          "maxLength": 1000
+        },
+        "videoCaption": {
+          "type": "string",
+          "description": "Caption accompanying the video message",
+          "maxLength": 500
+        },
+        "finalSurpriseTitle": {
+          "type": "string",
+          "description": "Title of the final surprise keepsake",
+          "maxLength": 160
+        },
+        "finalSurpriseBody": {
+          "type": "string",
+          "description": "Message or reveal inside the final surprise",
+          "maxLength": 4000
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp",
+          "maxLength": 64
+        }
+      },
+      "required": ["passcodeHash", "letterTitle", "letterBody"]
+    },
+    "CuratorConfig": {
+      "title": "CuratorConfig",
+      "description": "Server-managed curator ownership record and museum settings",
+      "type": "object",
+      "properties": {
+        "curatorUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the primary museum curator",
+          "maxLength": 128
+        },
+        "curatorEmail": {
+          "type": "string",
+          "description": "Email address of the primary museum curator",
+          "maxLength": 254
+        },
+        "recipientName": {
+          "type": "string",
+          "description": "Museum dedicatee name",
+          "maxLength": 80
+        },
+        "editionLabel": {
+          "type": "string",
+          "description": "Edition label",
+          "maxLength": 80
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp",
+          "maxLength": 64
+        }
+      },
+      "required": ["curatorUid", "recipientName"]
+    },
+    "KeepsakeNote": {
+      "title": "KeepsakeNote",
+      "description": "User-authored memory note or future promise added in Room 07 (The Unfinished Story)",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the note author",
+          "maxLength": 128
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of the author",
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the keepsake memory or wish",
+          "maxLength": 140
+        },
+        "message": {
+          "type": "string",
+          "description": "Memory or future dream note",
+          "maxLength": 2000
+        },
+        "targetYear": {
+          "type": "string",
+          "description": "Target year or milestone label",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp",
+          "maxLength": 64
+        }
+      },
+      "required": ["ownerId", "authorName", "title", "message", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/museum_exhibits/{exhibitId}": {
+      "schema": "ExhibitItem",
+      "description": "Curated museum exhibits managed via backend Admin SDK"
+    },
+    "/museum_capsules/{capsuleId}": {
+      "schema": "TimeCapsule",
+      "description": "2027 time capsules managed via backend Admin SDK"
+    },
+    "/museum_secret/{docId}": {
+      "schema": "SecretConfig",
+      "description": "Secret Exhibition content and passcode hash managed via backend Admin SDK"
+    },
+    "/museum_config/{docId}": {
+      "schema": "CuratorConfig",
+      "description": "Curator ownership and museum edition settings managed via backend Admin SDK"
+    },
+    "/keepsake_notes/{noteId}": {
+      "schema": "KeepsakeNote",
+      "description": "Personal keepsake notes authored in Room 07 by authenticated users"
+    }
+  }
+}
